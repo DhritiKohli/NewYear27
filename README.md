@@ -1,10 +1,10 @@
 # A Letter for the New Year
 
-A small, private collection of New Year's letters, with an envelope-opening experience and optional voice recordings. The public app never lists names or reads database tables directly: it submits one exact name lookup to a server route, which uses restricted Supabase functions and returns only the matching letter ID. Letter content is fetched only when the recipient opens the envelope.
+A small, private collection of New Year's letters, with an envelope-opening experience and optional voice recordings. The public app submits an exact name lookup to a server route and receives only the matching letter ID. Letter content is fetched only when the recipient opens the envelope.
 
 ## Run locally
 
-Requirements: Node.js 20.9 or later and a Supabase project.
+Requirements: Node.js 20.19 or later and a MongoDB deployment (local MongoDB or MongoDB Atlas).
 
 ```sh
 npm install
@@ -12,43 +12,39 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Fill in `.env.local` before looking up letters:
+Set these values in `.env.local`:
 
 ```dotenv
-NEXT_PUBLIC_SUPABASE_URL=https://YOUR_PROJECT.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=YOUR_SUPABASE_PUBLISHABLE_OR_ANON_KEY
-SUPABASE_SERVICE_ROLE_KEY=YOUR_SERVER_ONLY_SERVICE_ROLE_KEY
+MONGODB_URI=mongodb+srv://USER:PASSWORD@YOUR_CLUSTER.mongodb.net/?retryWrites=true&w=majority
+MONGODB_DB=newyear27
+ADMIN_EMAIL=admin@example.com
+ADMIN_PASSWORD=replace-with-a-long-unique-password
+APP_SECRET=replace-with-at-least-32-random-bytes
 ```
 
-The URL and publishable/anonymous key are safe to expose to the browser; the service-role key bypasses Row Level Security and must stay server-side. Do not prefix it with `NEXT_PUBLIC_`, commit it, or add it to client code. In Vercel, set all three variables in the project’s server environment settings. If these values are missing, the public lookup responds that the letter service is not ready and `/admin` explains which Supabase settings are required.
+Generate `APP_SECRET` with `openssl rand -base64 32`. Keep all five values server-side, do not commit them, and do not prefix them with `NEXT_PUBLIC_`. The MongoDB database user should have access only to this app's database. In Vercel, set the variables in the project's server environment settings.
 
-## Database and storage
+## Database and audio
 
-1. Create a Supabase project and apply [`supabase/migrations/20261231000000_initial_schema.sql`](supabase/migrations/20261231000000_initial_schema.sql) in the Supabase SQL Editor (or with the Supabase CLI).
-2. The migration creates the letters, general-letter, administrator, settings, and rate-limit tables; enables RLS without public table policies; and creates a private `letter-audio` bucket. It also seeds the editable general letter and the configurable display year (2027).
-3. The lookup and recipient-letter functions are executable only by `service_role`. The app uses them from server routes, checks names exactly after case/whitespace normalization, and never sends the full collection to visitors. Audio is private and delivered as a short-lived signed URL after the letter is opened.
+The app connects to MongoDB using the official Node.js driver. On its first database request it creates the letter-name and lookup-rate indexes and seeds the general letter and display year (2027) if they do not already exist. The collections are:
 
-## Create the administrator
+- `letters` — personalized letters, normalized names, publish state, and GridFS audio IDs.
+- `general_letters` — the universal fallback letter.
+- `site_settings` — the display year.
+- `lookup_rate_limits` — hashed client IPs with short-lived per-minute counters.
+- `letter_audio.files` and `letter_audio.chunks` — private audio stored in MongoDB GridFS.
 
-1. In Supabase **Authentication → Users**, create an administrator user with the email/password used at `/admin`. Keep administrator credentials out of source code and do not enable public sign-up for this project.
-2. Copy that user's UUID and add it to the restricted administrator table in the SQL Editor:
+Existing Supabase data is not migrated automatically. Export/import any existing letters and recordings into these MongoDB collections and GridFS before switching deployments.
 
-   ```sql
-   insert into public.admin_users (user_id)
-   values ('REPLACE_WITH_AUTH_USER_UUID');
-   ```
+## Administrator
 
-3. Sign in at `/admin`. Each administrative API request verifies the Supabase access token and the corresponding row in `admin_users` on the server. Removing the row revokes dashboard access.
+The admin page uses the single administrator configured by `ADMIN_EMAIL` and `ADMIN_PASSWORD`. Successful sign-in creates a signed, HTTP-only, same-site cookie that expires after eight hours; `APP_SECRET` signs the session and short-lived private audio links. Changing either administrator credential or `APP_SECRET` invalidates existing sessions.
 
-## Manage letters
-
-Use `/admin` to add, search, edit, preview, publish/unpublish, and delete personalized letters; manage the general fallback letter and display year; and upload, replace, or remove a recording. Names are unique without regard to capitalization and repeated whitespace. Letter content can contain multiple paragraphs separated by blank lines. The general letter and any personalized letter can include `{{year}}` to insert the configured year.
-
-Audio uploads accept MP3, WAV, and M4A files up to 20 MB. Recordings are kept separate from letter text in the private storage bucket; replacing one does not alter the message.
+Use `/admin` to add, search, edit, preview, publish/unpublish, and delete letters; manage the general letter and display year; and upload, replace, or remove a recording. Audio uploads accept MP3, WAV, and M4A files up to 20 MB. The general letter and personalized letters can include `{{year}}` to insert the configured year.
 
 ## Deploy
 
-Push the repository to GitHub, import it into Vercel, configure the three environment variables above, and deploy. Apply the SQL migration to the production Supabase project and create its administrator separately. The name-lookup limit is enforced in the database at 10 requests per client IP per minute; the app uses the proxy's `x-real-ip`/`x-forwarded-for` headers, so preserve trusted client-IP forwarding when deploying behind another proxy.
+Push the repository to GitHub, import it into Vercel, configure the five environment variables, and deploy. Make sure the MongoDB deployment's network access rules permit connections from the deployed app. For IP-based lookup limiting, preserve trusted client-IP forwarding (`x-real-ip` or `x-forwarded-for`) when deploying behind another proxy.
 
 ## Validate
 
@@ -58,4 +54,4 @@ npm run lint
 npm run build
 ```
 
-With Supabase configured, manually verify case-insensitive exact matches, unknown-name fallback, blank names, envelope opening, audio/no-audio playback, audio upload and replacement, administrator sign-in/denial, and the layout at mobile widths. RLS, the exact-match database functions, and admin membership checks are enforced by the SQL migration and API routes.
+With MongoDB configured, manually verify exact case-insensitive name matches, unknown-name fallback, blank names, envelope opening, audio/no-audio playback and seeking, audio upload and replacement, administrator sign-in/denial, and the layout at mobile widths.

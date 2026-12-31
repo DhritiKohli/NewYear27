@@ -1,27 +1,22 @@
-import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { ADMIN_COOKIE, verifyAdminSession } from "@/lib/admin-session";
+import { isAdminConfigured } from "@/lib/mongodb";
 
 export async function requireAdmin(request: Request) {
-  const authorization = request.headers.get("authorization") ?? "";
-  const [scheme, token] = authorization.split(/\s+/, 2);
-  if (scheme?.toLowerCase() !== "bearer" || !token) {
+  if (!isAdminConfigured()) {
+    return {
+      response: Response.json({ error: "Administrator sign-in is not configured." }, { status: 503 }),
+    };
+  }
+
+  const cookie = request.headers.get("cookie") ?? "";
+  const token = cookie
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(`${ADMIN_COOKIE}=`))
+    ?.slice(ADMIN_COOKIE.length + 1);
+  if (!verifyAdminSession(token)) {
     return { response: Response.json({ error: "Sign in to continue." }, { status: 401 }) };
   }
 
-  const supabase = getSupabaseAdmin();
-  const { data, error } = await supabase.auth.getUser(token);
-  if (error || !data.user) {
-    return { response: Response.json({ error: "Your session has expired." }, { status: 401 }) };
-  }
-
-  const { data: admin, error: adminError } = await supabase
-    .from("admin_users")
-    .select("user_id")
-    .eq("user_id", data.user.id)
-    .maybeSingle();
-  if (adminError) throw adminError;
-  if (!admin) {
-    return { response: Response.json({ error: "Administrator access is required." }, { status: 403 }) };
-  }
-
-  return { supabase, userId: data.user.id };
+  return { userId: process.env.ADMIN_EMAIL!.trim().toLowerCase() };
 }

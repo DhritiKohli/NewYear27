@@ -1,6 +1,15 @@
 import { randomUUID } from "node:crypto";
+import { ObjectId } from "mongodb";
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
+import {
+  deleteAudioFile,
+  getAudioBucket,
+  getDatabase,
+  isObjectId,
+  type GeneralLetterRecord,
+  type LetterRecord,
+} from "@/lib/mongodb";
 
 export const runtime = "nodejs";
 
@@ -11,6 +20,31 @@ const audioTypes: Record<string, string> = {
   m4a: "audio/mp4",
 };
 
+async function findLetterAudio(id: string, general: boolean) {
+  const database = await getDatabase();
+  return general
+    ? database
+        .collection<GeneralLetterRecord>("general_letters")
+        .findOne({ _id: "general" }, { projection: { audio_url: 1 } })
+    : database
+        .collection<LetterRecord>("letters")
+        .findOne({ _id: new ObjectId(id) }, { projection: { audio_url: 1 } });
+}
+
+async function setLetterAudio(id: string, general: boolean, audioUrl: string | null) {
+  const database = await getDatabase();
+  return general
+    ? database
+        .collection<GeneralLetterRecord>("general_letters")
+        .updateOne({ _id: "general" }, { $set: { audio_url: audioUrl, updated_at: new Date() } })
+    : database
+        .collection<LetterRecord>("letters")
+        .updateOne(
+          { _id: new ObjectId(id) },
+          { $set: { audio_url: audioUrl, updated_at: new Date() } },
+        );
+}
+
 export async function POST(request: Request) {
   const access = await requireAdmin(request);
   if ("response" in access) return access.response;
@@ -19,7 +53,11 @@ export async function POST(request: Request) {
   const file = form?.get("file");
   const id = form?.get("id");
   const general = form?.get("general") === "true";
-  if (!(file instanceof File) || typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) {
+  if (
+    !(file instanceof File) ||
+    typeof id !== "string" ||
+    (general ? id !== "general" : !isObjectId(id))
+  ) {
     return NextResponse.json({ error: "Choose an audio file for a letter." }, { status: 400 });
   }
 
@@ -32,42 +70,51 @@ export async function POST(request: Request) {
     );
   }
 
-  const table = general ? "general_letters" : "letters";
-  const { data: letter, error: lookupError } = await access.supabase
-    .from(table)
-    .select("id,audio_url")
-    .eq("id", id)
-    .maybeSingle();
-  if (lookupError || !letter) {
-    return NextResponse.json({ error: "The selected letter could not be found." }, { status: 404 });
-  }
+  let uploadedId: string | null = null;
+  try {
+    const letter = await findLetterAudio(id, general);
+    if (!letter) {
+      return NextResponse.json({ error: "The selected letter could not be found." }, { status: 404 });
+    }
 
-  const path = `${id}/${randomUUID()}.${extension}`;
-  const { error: uploadError } = await access.supabase.storage
-    .from("letter-audio")
-    .upload(path, await file.arrayBuffer(), { contentType, upsert: false });
-  if (uploadError) {
-    console.error("Audio upload failed:", uploadError);
+    const bucket = await getAudioBucket();
+    const upload = bucket.openUploadStream(`${id}/${randomUUID()}.${extension}`, {
+      metadata: { contentType },
+    });
+    const contents = Buffer.from(await file.arrayBuffer());
+    await new Promise<void>((resolve, reject) => {
+      upload.once("error", reject);
+      upload.once("finish", resolve);
+      upload.end(contents);
+    });
+    uploadedId = upload.id.toString();
+
+    const result = await setLetterAudio(id, general, uploadedId);
+    if (!result.matchedCount) {
+      await deleteAudioFile(uploadedId);
+      return NextResponse.json({ error: "The selected letter could not be found." }, { status: 404 });
+    }
+    const previousAudio = letter.audio_url;
+    uploadedId = null;
+    if (typeof previousAudio === "string") {
+      try {
+        await deleteAudioFile(previousAudio);
+      } catch (error) {
+        console.error("Previous audio cleanup failed:", error);
+      }
+    }
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    if (uploadedId) {
+      try {
+        await deleteAudioFile(uploadedId);
+      } catch (cleanupError) {
+        console.error("Failed audio upload cleanup:", cleanupError);
+      }
+    }
+    console.error("Audio upload failed:", error);
     return NextResponse.json({ error: "The recording could not be uploaded." }, { status: 503 });
   }
-
-  const { error: updateError } = await access.supabase
-    .from(table)
-    .update({ audio_url: path })
-    .eq("id", id);
-  if (updateError) {
-    await access.supabase.storage.from("letter-audio").remove([path]);
-    console.error("Audio association failed:", updateError);
-    return NextResponse.json({ error: "The recording could not be attached." }, { status: 503 });
-  }
-
-  if (letter.audio_url) {
-    const { error: removeError } = await access.supabase.storage
-      .from("letter-audio")
-      .remove([letter.audio_url]);
-    if (removeError) console.error("Previous audio cleanup failed:", removeError);
-  }
-  return NextResponse.json({ ok: true });
 }
 
 export async function DELETE(request: Request) {
@@ -77,30 +124,29 @@ export async function DELETE(request: Request) {
   const body = await request.json().catch(() => null);
   const id = body && typeof body.id === "string" ? body.id : "";
   const general = body?.general === true;
-  if (!/^[0-9a-f-]{36}$/i.test(id)) {
+  if (general ? id !== "general" : !isObjectId(id)) {
     return NextResponse.json({ error: "Select a valid letter." }, { status: 400 });
   }
-  const table = general ? "general_letters" : "letters";
-  const { data: letter, error: lookupError } = await access.supabase
-    .from(table)
-    .select("audio_url")
-    .eq("id", id)
-    .maybeSingle();
-  if (lookupError || !letter) {
-    return NextResponse.json({ error: "The selected letter could not be found." }, { status: 404 });
-  }
-  const { error: updateError } = await access.supabase
-    .from(table)
-    .update({ audio_url: null })
-    .eq("id", id);
-  if (updateError) {
+
+  try {
+    const letter = await findLetterAudio(id, general);
+    if (!letter) {
+      return NextResponse.json({ error: "The selected letter could not be found." }, { status: 404 });
+    }
+    const result = await setLetterAudio(id, general, null);
+    if (!result.matchedCount) {
+      return NextResponse.json({ error: "The selected letter could not be found." }, { status: 404 });
+    }
+    if (typeof letter.audio_url === "string") {
+      try {
+        await deleteAudioFile(letter.audio_url);
+      } catch (error) {
+        console.error("Audio cleanup failed:", error);
+      }
+    }
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("Audio removal failed:", error);
     return NextResponse.json({ error: "The recording could not be removed." }, { status: 503 });
   }
-  if (letter.audio_url) {
-    const { error: removeError } = await access.supabase.storage
-      .from("letter-audio")
-      .remove([letter.audio_url]);
-    if (removeError) console.error("Audio removal failed:", removeError);
-  }
-  return NextResponse.json({ ok: true });
 }

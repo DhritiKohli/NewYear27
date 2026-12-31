@@ -1,10 +1,28 @@
+import { MongoServerError, ObjectId } from "mongodb";
 import { NextResponse } from "next/server";
-import { normalizeName, validName } from "@/lib/name";
+import { createAudioUrl } from "@/lib/audio-url";
 import { requireAdmin } from "@/lib/admin-auth";
+import { normalizeName, validName } from "@/lib/name";
+import {
+  deleteAudioFile,
+  getDatabase,
+  isObjectId,
+  type GeneralLetterRecord,
+  type LetterRecord,
+  type SiteSettingsRecord,
+} from "@/lib/mongodb";
 
 export const runtime = "nodejs";
 
-function validLetter(value: unknown): value is Record<string, unknown> {
+function validLetter(
+  value: unknown,
+): value is {
+  first_name: string;
+  last_name: string;
+  content: string;
+  signature: string;
+  published?: boolean;
+} {
   if (!value || typeof value !== "object") return false;
   const item = value as Record<string, unknown>;
   return (
@@ -20,80 +38,75 @@ function validLetter(value: unknown): value is Record<string, unknown> {
   );
 }
 
+function serializeLetter(letter: LetterRecord) {
+  return {
+    id: letter._id.toString(),
+    first_name: letter.first_name,
+    last_name: letter.last_name,
+    content: letter.content,
+    signature: letter.signature,
+    audio_url: letter.audio_url,
+    published: letter.published,
+    updated_at: letter.updated_at,
+  };
+}
+
+function duplicateName(error: unknown) {
+  return error instanceof MongoServerError && error.code === 11000;
+}
+
 export async function GET(request: Request) {
   const access = await requireAdmin(request);
   if ("response" in access) return access.response;
 
-  const { searchParams } = new URL(request.url);
-  const page = Math.max(0, Number.parseInt(searchParams.get("page") ?? "0", 10) || 0);
-  const search = normalizeName(searchParams.get("q") ?? "");
-  const start = page * 50;
-  const columns = "id,first_name,last_name,content,signature,audio_url,published,updated_at";
-  let letters: Array<Record<string, unknown>>;
-  let count: number | null;
-  if (search) {
-    const pattern = `%${search.replace(/[\\%_]/gu, "\\$&")}%`;
-    const [firstNames, lastNames] = await Promise.all([
-      access.supabase.from("letters").select(columns).ilike("normalized_first_name", pattern).limit(1000),
-      access.supabase.from("letters").select(columns).ilike("normalized_last_name", pattern).limit(1000),
+  try {
+    const database = await getDatabase();
+    const { searchParams } = new URL(request.url);
+    const page = Math.max(0, Number.parseInt(searchParams.get("page") ?? "0", 10) || 0);
+    const search = normalizeName(searchParams.get("q") ?? "");
+    const escapedSearch = search.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+    const filter = search
+      ? {
+          $or: [
+            { normalized_first_name: { $regex: escapedSearch, $options: "i" } },
+            { normalized_last_name: { $regex: escapedSearch, $options: "i" } },
+          ],
+        }
+      : {};
+    const collection = database.collection<LetterRecord>("letters");
+    const [records, count, general, settings] = await Promise.all([
+      collection
+        .find(filter)
+        .sort({ last_name: 1, first_name: 1 })
+        .skip(page * 50)
+        .limit(50)
+        .toArray(),
+      collection.countDocuments(filter),
+      database.collection<GeneralLetterRecord>("general_letters").findOne({ _id: "general" }),
+      database.collection<SiteSettingsRecord>("site_settings").findOne({ _id: "site" }),
     ]);
-    if (firstNames.error || lastNames.error) {
-      console.error("Admin letter search failed:", firstNames.error ?? lastNames.error);
-      return NextResponse.json({ error: "Letters could not be searched." }, { status: 503 });
+    if (!general || !settings || !Number.isInteger(settings.new_year)) {
+      throw new Error("General letter settings have not been initialized.");
     }
-    const matches = new Map(
-      [...(firstNames.data ?? []), ...(lastNames.data ?? [])].map((letter) => [letter.id, letter]),
-    );
-    const sorted = [...matches.values()].sort(
-      (first, second) =>
-        String(first.last_name).localeCompare(String(second.last_name)) ||
-        String(first.first_name).localeCompare(String(second.first_name)),
-    );
-    count = sorted.length;
-    letters = sorted.slice(start, start + 50);
-  } else {
-    const { data, error, count: total } = await access.supabase
-      .from("letters")
-      .select(columns, { count: "exact" })
-      .order("last_name")
-      .order("first_name")
-      .range(start, start + 49);
-    if (error) {
-      console.error("Admin letter list failed:", error);
-      return NextResponse.json({ error: "Letters could not be loaded." }, { status: 503 });
-    }
-    letters = data ?? [];
-    count = total;
-  }
-  const [{ data: general, error: generalError }, { data: settings, error: settingsError }] =
-    await Promise.all([
-      access.supabase
-        .from("general_letters")
-        .select("id,content,signature,audio_url,updated_at")
-        .eq("singleton", true)
-        .single(),
-      access.supabase.from("site_settings").select("new_year").eq("singleton", true).single(),
-    ]);
-  if (generalError || settingsError) {
-    return NextResponse.json({ error: "General letter settings could not be loaded." }, { status: 503 });
-  }
 
-  let generalAudioUrl: string | null = null;
-  if (general.audio_url) {
-    const { data: audio } = await access.supabase.storage
-      .from("letter-audio")
-      .createSignedUrl(general.audio_url, 60 * 60);
-    generalAudioUrl = audio?.signedUrl ?? null;
+    return NextResponse.json({
+      letters: records.map(serializeLetter),
+      count,
+      page,
+      general: {
+        id: general._id,
+        content: general.content,
+        signature: general.signature,
+        audio_url: general.audio_url,
+        updated_at: general.updated_at,
+      },
+      generalAudioUrl: general.audio_url ? createAudioUrl(general.audio_url) : null,
+      year: settings.new_year,
+    });
+  } catch (error) {
+    console.error("Admin letter list failed:", error);
+    return NextResponse.json({ error: "Letters and settings could not be loaded." }, { status: 503 });
   }
-
-  return NextResponse.json({
-    letters,
-    count,
-    page,
-    general,
-    generalAudioUrl,
-    year: settings.new_year,
-  });
 }
 
 export async function POST(request: Request) {
@@ -110,28 +123,44 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Check the name, letter, and signature fields." }, { status: 400 });
   }
 
-  const value = body as Record<string, string>;
-  const { data, error } = await access.supabase
-    .from("letters")
-    .insert({
-      first_name: value.first_name.trim().replace(/\s+/gu, " "),
-      last_name: value.last_name.trim().replace(/\s+/gu, " "),
-      normalized_first_name: normalizeName(value.first_name),
-      normalized_last_name: normalizeName(value.last_name),
-      content: value.content,
-      signature: value.signature.trim(),
+  try {
+    const database = await getDatabase();
+    const now = new Date();
+    const record: LetterRecord = {
+      _id: new ObjectId(),
+      first_name: body.first_name.trim().replace(/\s+/gu, " "),
+      last_name: body.last_name.trim().replace(/\s+/gu, " "),
+      normalized_first_name: normalizeName(body.first_name),
+      normalized_last_name: normalizeName(body.last_name),
+      content: body.content,
+      signature: body.signature.trim(),
+      audio_url: null,
       published: body.published !== false,
-    })
-    .select("id,first_name,last_name,content,signature,audio_url,published")
-    .single();
-  if (error) {
-    if (error.code === "23505") {
+      created_at: now,
+      updated_at: now,
+    };
+    const result = await     database.collection<LetterRecord>("letters").insertOne(record);
+    return NextResponse.json(
+      {
+        letter: {
+          id: result.insertedId.toString(),
+          first_name: record.first_name,
+          last_name: record.last_name,
+          content: record.content,
+          signature: record.signature,
+          audio_url: record.audio_url,
+          published: record.published,
+        },
+      },
+      { status: 201 },
+    );
+  } catch (error) {
+    if (duplicateName(error)) {
       return NextResponse.json({ error: "A letter already exists for this name." }, { status: 409 });
     }
     console.error("Admin letter create failed:", error);
     return NextResponse.json({ error: "The letter could not be saved." }, { status: 503 });
   }
-  return NextResponse.json({ letter: data }, { status: 201 });
 }
 
 export async function PATCH(request: Request) {
@@ -148,10 +177,12 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "Enter the letter details." }, { status: 400 });
   }
   const value = body as Record<string, unknown>;
-  if (typeof value.id !== "string" || !/^[0-9a-f-]{36}$/i.test(value.id)) {
+  if (typeof value.id !== "string" || !isObjectId(value.id)) {
     return NextResponse.json({ error: "Select a valid letter." }, { status: 400 });
   }
-  const update: Record<string, string | boolean> = {};
+
+  const update: Partial<Omit<LetterRecord, "_id" | "created_at">> = { updated_at: new Date() };
+  let changed = false;
   if (value.first_name !== undefined || value.last_name !== undefined) {
     if (
       typeof value.first_name !== "string" ||
@@ -165,27 +196,39 @@ export async function PATCH(request: Request) {
     update.last_name = value.last_name.trim().replace(/\s+/gu, " ");
     update.normalized_first_name = normalizeName(value.first_name);
     update.normalized_last_name = normalizeName(value.last_name);
+    changed = true;
   }
   if (value.content !== undefined) {
     if (typeof value.content !== "string" || !value.content.trim() || value.content.length > 20000) {
       return NextResponse.json({ error: "Enter a letter of 20,000 characters or fewer." }, { status: 400 });
     }
     update.content = value.content;
+    changed = true;
   }
   if (value.signature !== undefined) {
     if (typeof value.signature !== "string" || value.signature.length > 200) {
       return NextResponse.json({ error: "The signature must be 200 characters or fewer." }, { status: 400 });
     }
     update.signature = value.signature.trim();
+    changed = true;
   }
-  if (typeof value.published === "boolean") update.published = value.published;
-  if (Object.keys(update).length === 0) {
+  if (typeof value.published === "boolean") {
+    update.published = value.published;
+    changed = true;
+  }
+  if (!changed) {
     return NextResponse.json({ error: "There are no changes to save." }, { status: 400 });
   }
 
-  const { error } = await access.supabase.from("letters").update(update).eq("id", value.id);
-  if (error) {
-    if (error.code === "23505") {
+  try {
+    const result = await (await getDatabase())
+      .collection<LetterRecord>("letters")
+      .updateOne({ _id: new ObjectId(value.id) }, { $set: update });
+    if (!result.matchedCount) {
+      return NextResponse.json({ error: "The selected letter could not be found." }, { status: 404 });
+    }
+  } catch (error) {
+    if (duplicateName(error)) {
       return NextResponse.json({ error: "A letter already exists for this name." }, { status: 409 });
     }
     console.error("Admin letter update failed:", error);
@@ -205,30 +248,29 @@ export async function DELETE(request: Request) {
     return NextResponse.json({ error: "Select a letter to delete." }, { status: 400 });
   }
   const id = body && typeof body === "object" ? (body as Record<string, unknown>).id : null;
-  if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) {
+  if (typeof id !== "string" || !isObjectId(id)) {
     return NextResponse.json({ error: "Select a valid letter." }, { status: 400 });
   }
 
-  const { data: letter, error: lookupError } = await access.supabase
-    .from("letters")
-    .select("audio_url")
-    .eq("id", id)
-    .maybeSingle();
-  if (lookupError || !letter) {
-    return NextResponse.json({ error: "The selected letter could not be found." }, { status: 404 });
-  }
-  const { error: deleteError } = await access.supabase.from("letters").delete().eq("id", id);
-  if (deleteError) {
-    console.error("Admin letter delete failed:", deleteError);
+  try {
+    const collection = (await getDatabase()).collection<LetterRecord>("letters");
+    const letter = await collection.findOne({ _id: new ObjectId(id) }, { projection: { audio_url: 1 } });
+    if (!letter) {
+      return NextResponse.json({ error: "The selected letter could not be found." }, { status: 404 });
+    }
+    await collection.deleteOne({ _id: new ObjectId(id) });
+    if (letter.audio_url) {
+      try {
+        await deleteAudioFile(letter.audio_url);
+      } catch (error) {
+        console.error("Deleted-letter audio cleanup failed:", error);
+      }
+    }
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    console.error("Admin letter delete failed:", error);
     return NextResponse.json({ error: "The letter could not be deleted." }, { status: 503 });
   }
-  if (letter.audio_url) {
-    const { error: audioError } = await access.supabase.storage
-      .from("letter-audio")
-      .remove([letter.audio_url]);
-    if (audioError) console.error("Deleted-letter audio cleanup failed:", audioError);
-  }
-  return NextResponse.json({ ok: true });
 }
 
 export async function PUT(request: Request) {
@@ -258,15 +300,21 @@ export async function PUT(request: Request) {
     return NextResponse.json({ error: "Check the general letter and year fields." }, { status: 400 });
   }
 
-  const [{ error: letterError }, { error: yearError }] = await Promise.all([
-    access.supabase
-      .from("general_letters")
-      .update({ content: value.content, signature: value.signature.trim() })
-      .eq("singleton", true),
-    access.supabase.from("site_settings").update({ new_year: value.year }).eq("singleton", true),
-  ]);
-  if (letterError || yearError) {
-    console.error("General letter update failed:", letterError ?? yearError);
+  try {
+    const database = await getDatabase();
+    const now = new Date();
+    await Promise.all([
+      database.collection<GeneralLetterRecord>("general_letters").updateOne(
+        { _id: "general" },
+        { $set: { content: value.content, signature: value.signature.trim(), updated_at: now } },
+      ),
+      database.collection<SiteSettingsRecord>("site_settings").updateOne(
+        { _id: "site" },
+        { $set: { new_year: Number(value.year), updated_at: now } },
+      ),
+    ]);
+  } catch (error) {
+    console.error("General letter update failed:", error);
     return NextResponse.json({ error: "The general letter could not be saved." }, { status: 503 });
   }
   return NextResponse.json({ ok: true });

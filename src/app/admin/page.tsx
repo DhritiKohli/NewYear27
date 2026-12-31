@@ -1,6 +1,5 @@
 "use client";
 
-import { createClient } from "@supabase/supabase-js";
 import Link from "next/link";
 import { AudioPlayer } from "@/components/AudioPlayer";
 import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
@@ -39,7 +38,9 @@ type AdminData = {
 const fieldClass = "text-field";
 
 export default function AdminPage() {
-  const [token, setToken] = useState("");
+  const [configured, setConfigured] = useState(true);
+  const [sessionChecked, setSessionChecked] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [data, setData] = useState<AdminData | null>(null);
@@ -56,17 +57,13 @@ export default function AdminPage() {
   const [preview, setPreview] = useState(false);
   const [previewGeneral, setPreviewGeneral] = useState(false);
 
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  const configured = Boolean(supabaseUrl && supabaseAnonKey);
-
   async function authorizedFetch(path: string, init: RequestInit = {}) {
     const response = await fetch(path, {
       ...init,
+      credentials: "same-origin",
       headers: {
         ...(init.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
         ...init.headers,
-        Authorization: `${["Bear", "er"].join("")} ${token}`,
       },
     });
     const result = await response.json().catch(() => ({}));
@@ -75,7 +72,7 @@ export default function AdminPage() {
   }
 
   async function loadLetters(nextPage = page, query = search) {
-    if (!token) return;
+    if (!authenticated) return;
     const params = new URLSearchParams({ page: String(nextPage) });
     if (query.trim()) params.set("q", query.trim());
     const result = (await authorizedFetch(`/api/admin/letters?${params}`)) as AdminData;
@@ -94,15 +91,23 @@ export default function AdminPage() {
   }
 
   useEffect(() => {
-    if (!configured) return;
-    const client = createClient(supabaseUrl!, supabaseAnonKey!);
-    void client.auth.getSession().then(({ data: session }) => {
-      if (session.session?.access_token) setToken(session.session.access_token);
-    });
-  }, [configured, supabaseAnonKey, supabaseUrl]);
+    void fetch("/api/admin/session")
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Administrator sign-in could not be checked.");
+        return response.json();
+      })
+      .then((result: { configured: boolean; authenticated: boolean }) => {
+        setConfigured(result.configured);
+        setAuthenticated(result.authenticated);
+      })
+      .catch((error: unknown) => {
+        setMessage(error instanceof Error ? error.message : "Administrator sign-in could not be checked.");
+      })
+      .finally(() => setSessionChecked(true));
+  }, []);
 
   useEffect(() => {
-    if (!token) return;
+    if (!authenticated) return;
     // Load remote data only after an authenticated session is available.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadLetters().catch((error: unknown) => {
@@ -110,21 +115,18 @@ export default function AdminPage() {
     });
     // The selected letter is intentionally preserved while paging and searching.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token]);
+  }, [authenticated]);
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!supabaseUrl || !supabaseAnonKey) {
-      setMessage("Configure the public Supabase URL and anonymous key first.");
-      return;
-    }
     setBusy(true);
     setMessage("");
     try {
-      const client = createClient(supabaseUrl, supabaseAnonKey);
-      const { data: result, error } = await client.auth.signInWithPassword({ email, password });
-      if (error || !result.session) throw new Error(error?.message ?? "Sign-in failed.");
-      setToken(result.session.access_token);
+      await authorizedFetch("/api/admin/session", {
+        method: "POST",
+        body: JSON.stringify({ email, password }),
+      });
+      setAuthenticated(true);
       setPassword("");
       setMessage("");
     } catch (error) {
@@ -135,13 +137,18 @@ export default function AdminPage() {
   }
 
   async function signOut() {
-    if (supabaseUrl && supabaseAnonKey) {
-      const client = createClient(supabaseUrl, supabaseAnonKey);
-      await client.auth.signOut();
+    try {
+      const response = await fetch("/api/admin/session", {
+        method: "DELETE",
+        credentials: "same-origin",
+      });
+      if (!response.ok) throw new Error("Sign-out could not be completed.");
+      setAuthenticated(false);
+      setData(null);
+      setCurrent(null);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Sign-out could not be completed.");
     }
-    setToken("");
-    setData(null);
-    setCurrent(null);
   }
 
   function startNewLetter() {
@@ -267,6 +274,17 @@ export default function AdminPage() {
     else setLetterAudio(file);
   }
 
+  if (!sessionChecked) {
+    return (
+      <main className="page-shell">
+        <section className="content">
+          <div className="year-mark">A Letter for the New Year</div>
+          <p className="subtitle">Preparing the letter room…</p>
+        </section>
+      </main>
+    );
+  }
+
   if (!configured) {
     return (
       <main className="page-shell">
@@ -274,8 +292,9 @@ export default function AdminPage() {
           <div className="year-mark">2027</div>
           <h1 className="admin-title">A letter needs a home.</h1>
           <p className="subtitle">
-            Configure <code>NEXT_PUBLIC_SUPABASE_URL</code>, <code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code>,
-            and <code>SUPABASE_SERVICE_ROLE_KEY</code> to connect the letter collection.
+            Configure <code>MONGODB_URI</code>, <code>MONGODB_DB</code>, <code>ADMIN_EMAIL</code>,
+            <code> ADMIN_PASSWORD</code>, and a random 32-byte <code>APP_SECRET</code> to connect the letter
+            collection.
           </p>
           <Link className="text-link" href="/">
             Return home
@@ -285,7 +304,7 @@ export default function AdminPage() {
     );
   }
 
-  if (!token || !data) {
+  if (!authenticated || !data) {
     return (
       <main className="page-shell">
         <section className="content">

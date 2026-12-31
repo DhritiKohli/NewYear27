@@ -37,7 +37,7 @@ export interface LookupRateLimitRecord {
 
 const generalLetter = {
   content:
-    "As this year comes to a close, I hope you can pause and remember the moments that made it yours: the people who showed up, the small joys that found their way into ordinary days, and the strength you discovered along the way. Thank you for being part of this year and for bringing your own light to the people around you. I hope the year ahead brings room to grow, reasons to laugh, unexpected kindness, and the courage to begin again whenever you need it. May 2027 meet you gently and give you many beautiful memories to keep.",
+    "Now that 2027 is here, I hope you can pause and carry forward the moments that made last year yours: the people who showed up, the small joys that found their way into ordinary days, and the strength you discovered along the way. Thank you for being part of this community and for bringing your own light to the people around you. I hope 2027 brings room to grow, reasons to laugh, unexpected kindness, and the courage to begin again whenever you need it. Here's to everything 2027 has in store for you, and to many beautiful memories still to come.",
   signature: "With warmest wishes",
   audio_url: null as string | null,
   updated_at: new Date(),

@@ -83,7 +83,7 @@ export default function LetterExperience() {
     return (
       <main className="page-shell">
         <article className="content">
-          <p className="eyebrow">A letter for the year ahead</p>
+          <p className="eyebrow">A letter to start your 2027</p>
           <section className="letter-paper" aria-label="Your New Year's letter">
             <p className="letter-greeting">To {recipient.firstName},</p>
             {letter.content.split(/\n\s*\n/u).map((paragraph, index) => (
@@ -93,7 +93,7 @@ export default function LetterExperience() {
           </section>
           {letter.audioUrl ? <AudioPlayer src={letter.audioUrl} /> : null}
           <p className="closing-note">
-            Here&apos;s to another year of memories, {recipient.firstName}.
+            Here&apos;s to everything {letter.year} has in store for you, {recipient.firstName}.
             <br />
             Happy New Year {letter.year}!
           </p>
@@ -108,9 +108,9 @@ export default function LetterExperience() {
   return (
     <main className="page-shell">
       <section className="content" aria-labelledby="envelope-title">
-        <p className="eyebrow">A little something, just for you</p>
+        <p className="eyebrow">A little something to start your 2027...</p>
         <h1 className="envelope-intro" id="envelope-title">
-          A little something for you, {recipient.firstName}...
+          Your year deserves a beautiful beginning.
         </h1>
         <div className={`envelope${opening ? " open" : ""}`} aria-hidden="true">
           <div className="envelope-back" />

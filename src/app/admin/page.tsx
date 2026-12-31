@@ -513,7 +513,11 @@ export default function AdminPage() {
                   ) : null}
                 </article>
                 {data.generalAudioUrl ? <AudioPlayer src={data.generalAudioUrl} /> : null}
-                <p className="closing-note">Happy New Year {year}!</p>
+                <p className="closing-note">
+                  Here&apos;s to everything {year} has in store for you.
+                  <br />
+                  Happy New Year {year}!
+                </p>
               </>
             ) : null}
             {data.general.audio_url ? (

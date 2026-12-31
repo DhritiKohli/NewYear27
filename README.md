@@ -42,6 +42,8 @@ The admin page uses the single administrator configured by `ADMIN_EMAIL` and `AD
 
 Use `/admin` to add, search, edit, preview, publish/unpublish, and delete letters; manage the general letter and display year; and upload, replace, or remove a recording. Audio uploads accept MP3, WAV, and M4A files up to 20 MB. The general letter and personalized letters can include `{{year}}` to insert the configured year.
 
+Personal letters can require an individual security question before the recipient can open the letter or its recording. Answers are normalized and scrypt-hashed, verification attempts are rate-limited, and successful verification grants short-lived access to that letter only. The general letter remains available without a question.
+
 ## Deploy
 
 Push the repository to GitHub, import it into Vercel, configure the five environment variables, and deploy. Make sure the MongoDB deployment's network access rules permit connections from the deployed app. For IP-based lookup limiting, preserve trusted client-IP forwarding (`x-real-ip` or `x-forwarded-for`) when deploying behind another proxy.

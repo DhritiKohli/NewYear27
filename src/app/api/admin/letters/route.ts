@@ -4,6 +4,11 @@ import { createAudioUrl } from "@/lib/audio-url";
 import { requireAdmin } from "@/lib/admin-auth";
 import { normalizeName, validName } from "@/lib/name";
 import {
+  hashSecurityAnswer,
+  normalizeSecurityAnswer,
+  validSecurityAnswer,
+} from "@/lib/security-answer";
+import {
   deleteAudioFile,
   getDatabase,
   isObjectId,
@@ -47,6 +52,9 @@ function serializeLetter(letter: LetterRecord) {
     signature: letter.signature,
     audio_url: letter.audio_url,
     published: letter.published,
+    security_enabled: letter.security_enabled === true,
+    security_question: letter.security_question ?? "",
+    security_answer_configured: Boolean(letter.security_answer_hash),
     updated_at: letter.updated_at,
   };
 }
@@ -122,6 +130,32 @@ export async function POST(request: Request) {
   if (!validLetter(body)) {
     return NextResponse.json({ error: "Check the name, letter, and signature fields." }, { status: 400 });
   }
+  const value = body as Record<string, unknown>;
+  if (value.security_enabled !== undefined && typeof value.security_enabled !== "boolean") {
+    return NextResponse.json({ error: "Choose whether to protect this letter." }, { status: 400 });
+  }
+  if (
+    value.security_question !== undefined &&
+    (typeof value.security_question !== "string" || value.security_question.length > 300)
+  ) {
+    return NextResponse.json({ error: "The security question must be 300 characters or fewer." }, { status: 400 });
+  }
+  const securityEnabled = value.security_enabled !== false;
+  const securityQuestion =
+    typeof value.security_question === "string" ? value.security_question.trim() : "";
+  const securityAnswer =
+    typeof value.security_answer === "string" ? value.security_answer : "";
+  if (
+    securityEnabled &&
+    (!securityQuestion ||
+      securityQuestion.length > 300 ||
+      !validSecurityAnswer(securityAnswer))
+  ) {
+    return NextResponse.json(
+      { error: "Enter a security question and answer to protect this letter." },
+      { status: 400 },
+    );
+  }
 
   try {
     const database = await getDatabase();
@@ -136,10 +170,13 @@ export async function POST(request: Request) {
       signature: body.signature.trim(),
       audio_url: null,
       published: body.published !== false,
+      security_enabled: securityEnabled,
+      security_question: securityEnabled ? securityQuestion : null,
+      security_answer_hash: securityEnabled ? await hashSecurityAnswer(securityAnswer) : null,
       created_at: now,
       updated_at: now,
     };
-    const result = await     database.collection<LetterRecord>("letters").insertOne(record);
+    const result = await database.collection<LetterRecord>("letters").insertOne(record);
     return NextResponse.json(
       {
         letter: {
@@ -150,6 +187,9 @@ export async function POST(request: Request) {
           signature: record.signature,
           audio_url: record.audio_url,
           published: record.published,
+          security_enabled: record.security_enabled,
+          security_question: record.security_question,
+          security_answer_configured: Boolean(record.security_answer_hash),
         },
       },
       { status: 201 },
@@ -179,6 +219,27 @@ export async function PATCH(request: Request) {
   const value = body as Record<string, unknown>;
   if (typeof value.id !== "string" || !isObjectId(value.id)) {
     return NextResponse.json({ error: "Select a valid letter." }, { status: 400 });
+  }
+  if (value.security_enabled !== undefined && typeof value.security_enabled !== "boolean") {
+    return NextResponse.json({ error: "Choose whether to protect this letter." }, { status: 400 });
+  }
+  if (
+    value.security_question !== undefined &&
+    (typeof value.security_question !== "string" || value.security_question.length > 300)
+  ) {
+    return NextResponse.json({ error: "The security question must be 300 characters or fewer." }, { status: 400 });
+  }
+  const answerSupplied =
+    typeof value.security_answer === "string" &&
+    value.security_answer.length <= 200 &&
+    normalizeSecurityAnswer(value.security_answer).length > 0;
+  if (
+    value.security_answer !== undefined &&
+    (typeof value.security_answer !== "string" ||
+      value.security_answer.length > 200 ||
+      (answerSupplied && !validSecurityAnswer(value.security_answer)))
+  ) {
+    return NextResponse.json({ error: "The security answer must be 200 characters or fewer." }, { status: 400 });
   }
 
   const update: Partial<Omit<LetterRecord, "_id" | "created_at">> = { updated_at: new Date() };
@@ -216,14 +277,63 @@ export async function PATCH(request: Request) {
     update.published = value.published;
     changed = true;
   }
-  if (!changed) {
-    return NextResponse.json({ error: "There are no changes to save." }, { status: 400 });
-  }
 
   try {
-    const result = await (await getDatabase())
-      .collection<LetterRecord>("letters")
-      .updateOne({ _id: new ObjectId(value.id) }, { $set: update });
+    const collection = (await getDatabase()).collection<LetterRecord>("letters");
+    const current = await collection.findOne({ _id: new ObjectId(value.id) });
+    if (!current) {
+      return NextResponse.json({ error: "The selected letter could not be found." }, { status: 404 });
+    }
+
+    const securityTouched =
+      value.security_enabled !== undefined ||
+      value.security_question !== undefined ||
+      value.security_answer !== undefined;
+    if (securityTouched) {
+      const securityEnabled =
+        typeof value.security_enabled === "boolean"
+          ? value.security_enabled
+          : current.security_enabled === true;
+      const question =
+        typeof value.security_question === "string"
+          ? value.security_question.trim()
+          : current.security_question ?? "";
+      const currentAnswerHash = current.security_answer_hash ?? null;
+      if (
+        securityEnabled &&
+        (!question || (!currentAnswerHash && !answerSupplied))
+      ) {
+        return NextResponse.json(
+          { error: "Enter a security question and answer to protect this letter." },
+          { status: 400 },
+        );
+      }
+
+      if (value.security_enabled !== undefined && current.security_enabled !== securityEnabled) {
+        update.security_enabled = securityEnabled;
+        changed = true;
+      }
+      if (
+        value.security_question !== undefined &&
+        (current.security_question ?? null) !== (question || null)
+      ) {
+        update.security_question = question || null;
+        changed = true;
+      }
+      if (answerSupplied && typeof value.security_answer === "string") {
+        update.security_answer_hash = await hashSecurityAnswer(value.security_answer);
+        changed = true;
+      }
+    }
+
+    if (!changed) {
+      return NextResponse.json({ error: "There are no changes to save." }, { status: 400 });
+    }
+
+    const result = await collection.updateOne(
+      { _id: new ObjectId(value.id) },
+      { $set: update },
+    );
     if (!result.matchedCount) {
       return NextResponse.json({ error: "The selected letter could not be found." }, { status: 404 });
     }

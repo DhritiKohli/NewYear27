@@ -12,6 +12,9 @@ type AdminLetter = {
   signature: string;
   audio_url: string | null;
   published: boolean;
+  security_enabled: boolean;
+  security_question: string;
+  security_answer_configured: boolean;
 };
 
 type GeneralLetter = {
@@ -24,6 +27,7 @@ type GeneralLetter = {
 type Editor = Omit<AdminLetter, "id" | "audio_url"> & {
   id?: string;
   audio_url?: string | null;
+  security_answer?: string;
 };
 
 type AdminData = {
@@ -158,6 +162,10 @@ export default function AdminPage() {
       content: "",
       signature: "",
       published: true,
+      security_enabled: true,
+      security_question: "",
+      security_answer_configured: false,
+      security_answer: "",
     });
     setLetterAudio(null);
     setPreview(false);
@@ -191,12 +199,15 @@ export default function AdminPage() {
       if (letterAudio) await uploadAudio(id, letterAudio, false);
       setLetterAudio(null);
       setMessage("Your letter has been saved.");
-      await loadLetters(page, search);
+      const refreshed = await loadLetters(page, search);
+      const savedLetter =
+        refreshed?.letters.find((letter) => letter.id === id) ?? result.letter;
       setCurrent({
         ...current,
-        ...(!current.id ? result.letter : {}),
+        ...savedLetter,
         id,
-        audio_url: letterAudio ? "uploaded" : current.audio_url,
+        security_answer: "",
+        audio_url: letterAudio ? "uploaded" : savedLetter?.audio_url ?? current.audio_url,
       });
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "The letter could not be saved.");
@@ -589,6 +600,59 @@ export default function AdminPage() {
                       value={current.signature}
                     />
                   </label>
+                  <label
+                    className="field-label"
+                    style={{ display: "flex", alignItems: "center" }}
+                  >
+                    <input
+                      checked={current.security_enabled}
+                      onChange={(event) =>
+                        setCurrent({ ...current, security_enabled: event.target.checked })
+                      }
+                      type="checkbox"
+                    />
+                    Require a security question before opening
+                  </label>
+                  <label className="field-label">
+                    Security question
+                    <input
+                      className={fieldClass}
+                      disabled={!current.security_enabled}
+                      maxLength={300}
+                      onChange={(event) =>
+                        setCurrent({ ...current, security_question: event.target.value })
+                      }
+                      required={current.security_enabled}
+                      value={current.security_question}
+                    />
+                  </label>
+                  <label className="field-label">
+                    Security answer
+                    <input
+                      autoComplete="off"
+                      className={fieldClass}
+                      disabled={!current.security_enabled}
+                      maxLength={200}
+                      onChange={(event) =>
+                        setCurrent({ ...current, security_answer: event.target.value })
+                      }
+                      placeholder={
+                        current.security_answer_configured
+                          ? "Leave blank to keep the saved answer"
+                          : "Enter an answer"
+                      }
+                      required={
+                        current.security_enabled && !current.security_answer_configured
+                      }
+                      type="password"
+                      value={current.security_answer ?? ""}
+                    />
+                  </label>
+                  <p className="small-note">
+                    {current.security_answer_configured
+                      ? "Leave the answer blank to keep it, or enter a new answer to replace it."
+                      : "The answer is stored securely and is never shown to visitors."}
+                  </p>
                   <label className="field-label">
                     Optional recording (MP3, WAV, or M4A; up to 20 MB)
                     <input

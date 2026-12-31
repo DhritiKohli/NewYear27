@@ -81,6 +81,118 @@ textarea:focus-visible {
   animation-delay: 1.5s;
 }
 
+.landing-page::before,
+.landing-page::after {
+  content: none;
+}
+
+.starfield {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.starfield-star {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--size);
+  height: var(--size);
+  border-radius: 50%;
+  background: var(--star-color);
+  box-shadow: 0 0 7px rgba(216, 184, 121, 0.68);
+  animation: starfield-drift var(--duration) linear var(--delay) infinite;
+}
+
+.starfield-star--accent {
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.starfield-star--accent::before {
+  position: absolute;
+  inset: 0;
+  background: var(--star-color);
+  clip-path: polygon(50% 0, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0 50%, 40% 40%);
+  content: "";
+  filter: drop-shadow(0 0 6px rgba(216, 184, 121, 0.9));
+}
+
+.shooting-star {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 150px;
+  height: 2px;
+  border-radius: 50%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(216, 184, 121, 0.18) 48%,
+    rgba(216, 184, 121, 0.82) 90%,
+    #fff8e8
+  );
+  filter: drop-shadow(0 0 5px rgba(216, 184, 121, 0.8));
+  transform-origin: 0 50%;
+  animation: shooting-star-travel var(--duration) ease-out forwards;
+}
+
+.shooting-star::after {
+  position: absolute;
+  top: -1px;
+  right: 0;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #fff8e8;
+  box-shadow: 0 0 8px 2px rgba(216, 184, 121, 0.8);
+  content: "";
+}
+
+@keyframes starfield-drift {
+  0% {
+    transform: translate3d(var(--start-x), var(--start-y), 0);
+    opacity: 0;
+  }
+
+  12% {
+    opacity: var(--brightness);
+  }
+
+  50% {
+    opacity: var(--dim-brightness);
+  }
+
+  84% {
+    opacity: var(--brightness);
+  }
+
+  100% {
+    transform: translate3d(var(--end-x), var(--end-y), 0);
+    opacity: 0;
+  }
+}
+
+@keyframes shooting-star-travel {
+  0% {
+    transform: translate3d(var(--start-x), var(--start-y), 0) rotate(var(--angle))
+      scaleX(0.15);
+    opacity: 0;
+  }
+
+  12% {
+    opacity: 1;
+  }
+
+  100% {
+    transform: translate3d(var(--end-x), var(--end-y), 0) rotate(var(--angle)) scaleX(0.8);
+    opacity: 0;
+  }
+}
+
 .content {
   position: relative;
   z-index: 1;
@@ -644,5 +756,17 @@ h3 {
     animation-iteration-count: 1 !important;
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
+  }
+
+  .landing-page .starfield-star {
+    top: var(--rest-y);
+    left: var(--rest-x);
+    transform: none;
+    animation: none !important;
+    opacity: var(--brightness);
+  }
+
+  .landing-page .shooting-star {
+    display: none;
   }
 }

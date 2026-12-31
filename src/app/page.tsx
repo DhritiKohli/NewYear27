@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { Starfield } from "@/components/Starfield";
 import { displayName } from "@/lib/name";
 
 export default function Home() {
@@ -49,6 +50,9 @@ export default function Home() {
           firstName: displayName(first),
           lastName: displayName(last),
           year: result.year,
+          securityEnabled: result.securityEnabled === true,
+          securityQuestion:
+            typeof result.securityQuestion === "string" ? result.securityQuestion : null,
         }),
       );
       router.push(`/letter/${encodeURIComponent(result.id)}`);
@@ -61,7 +65,8 @@ export default function Home() {
   }
 
   return (
-    <main className="page-shell">
+    <main className="page-shell landing-page">
+      <Starfield />
       <section className="content" aria-labelledby="home-title">
         <div className="year-mark">{year}</div>
         <p className="eyebrow">A little note to start your 2027</p>

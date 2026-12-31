@@ -1,10 +1,10 @@
-import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { displayName, normalizeName, validName } from "@/lib/name";
+import { consumeRateLimit } from "@/lib/rate-limit";
 import {
   getDatabase,
   type GeneralLetterRecord,
-  type LookupRateLimitRecord,
+  type LetterRecord,
   type SiteSettingsRecord,
 } from "@/lib/mongodb";
 
@@ -35,35 +35,7 @@ export async function POST(request: Request) {
 
   try {
     const database = await getDatabase();
-    const forwarded = request.headers.get("x-forwarded-for");
-    const clientIp =
-      request.headers.get("x-real-ip") ??
-      forwarded?.split(",")[0]?.trim() ??
-      "unknown";
-    const minute = Math.floor(Date.now() / 60_000) * 60_000;
-    const key = createHash("sha256").update(clientIp).digest("hex");
-    const rateLimitId = `${key}:${minute}`;
-    let rateLimit;
-    try {
-      rateLimit = await database.collection<LookupRateLimitRecord>("lookup_rate_limits").findOneAndUpdate(
-        { _id: rateLimitId },
-        {
-          $inc: { request_count: 1 },
-          $setOnInsert: { expires_at: new Date(minute + 2 * 24 * 60 * 60_000) },
-        },
-        { upsert: true, returnDocument: "after", includeResultMetadata: true },
-      );
-    } catch (error) {
-      if (!(error && typeof error === "object" && "code" in error && error.code === 11000)) {
-        throw error;
-      }
-      rateLimit = await database.collection<LookupRateLimitRecord>("lookup_rate_limits").findOneAndUpdate(
-        { _id: rateLimitId },
-        { $inc: { request_count: 1 } },
-        { returnDocument: "after", includeResultMetadata: true },
-      );
-    }
-    if (!rateLimit?.value || rateLimit.value.request_count > 10) {
+    if (!(await consumeRateLimit(database, request, "lookup", 10))) {
       return NextResponse.json(
         { error: "Please wait a moment before trying again." },
         { status: 429, headers: { "Retry-After": "60" } },
@@ -71,13 +43,13 @@ export async function POST(request: Request) {
     }
 
     const [letter, general, settings] = await Promise.all([
-      database.collection("letters").findOne(
+      database.collection<LetterRecord>("letters").findOne(
         {
           published: true,
           normalized_first_name: normalizedFirst,
           normalized_last_name: normalizedLast,
         },
-        { projection: { _id: 1 } },
+        { projection: { _id: 1, security_enabled: 1, security_question: 1 } },
       ),
       database
         .collection<GeneralLetterRecord>("general_letters")
@@ -94,6 +66,9 @@ export async function POST(request: Request) {
       id: letter?._id.toString() ?? "general",
       firstName: displayName(firstName),
       year: settings.new_year,
+      securityEnabled: letter?.security_enabled === true,
+      securityQuestion:
+        letter?.security_enabled === true ? letter.security_question ?? null : null,
     });
   } catch (error) {
     console.error("Letter lookup failed:", error);

@@ -2,7 +2,7 @@
 
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { AudioPlayer } from "@/components/AudioPlayer";
 
 type Recipient = {
@@ -10,9 +10,12 @@ type Recipient = {
   firstName: string;
   lastName: string;
   year: number;
+  securityEnabled: boolean;
+  securityQuestion: string | null;
 };
 
 type Letter = {
+  id: string;
   content: string;
   signature: string;
   audioUrl: string | null;
@@ -25,21 +28,71 @@ export default function LetterExperience() {
   const [letter, setLetter] = useState<Letter | null>(null);
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState("");
+  const [securityAnswer, setSecurityAnswer] = useState("");
+  const [verifiedForId, setVerifiedForId] = useState<string | null>(null);
+  const [verifying, setVerifying] = useState(false);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setLetter(null);
+    setVerifiedForId(null);
+    setSecurityAnswer("");
+    setError("");
+    setOpening(false);
+    setVerifying(false);
     try {
       const saved = sessionStorage.getItem("new-year-letter-recipient");
       const parsed = saved ? (JSON.parse(saved) as Recipient) : null;
       // Restore the identity submitted on the previous screen after client hydration.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      if (parsed?.id === id && parsed.firstName && parsed.lastName) setRecipient(parsed);
+      if (
+        parsed?.id === id &&
+        parsed.firstName &&
+        parsed.lastName &&
+        typeof parsed.securityEnabled === "boolean"
+      ) {
+        setRecipient(parsed);
+      } else {
+        setRecipient(null);
+      }
     } catch {
       setRecipient(null);
     }
   }, [id]);
 
+  async function verifyAnswer(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!recipient || recipient.id !== id || !securityAnswer.trim() || verifying) return;
+    setVerifying(true);
+    setError("");
+
+    try {
+      const response = await fetch(`/api/letters/${encodeURIComponent(id)}/verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          firstName: recipient.firstName,
+          lastName: recipient.lastName,
+          answer: securityAnswer,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok || result.verified !== true) {
+        throw new Error(result.error ?? "Your answer could not be checked.");
+      }
+      setVerifiedForId(id);
+      setSecurityAnswer("");
+    } catch (problem) {
+      setError(
+        problem instanceof Error ? problem.message : "Your answer could not be checked.",
+      );
+    } finally {
+      setVerifying(false);
+    }
+  }
+
   async function openEnvelope() {
-    if (!recipient || opening) return;
+    if (!recipient || recipient.id !== id || opening) return;
     setOpening(true);
     setError("");
 
@@ -52,10 +105,16 @@ export default function LetterExperience() {
           lastName: recipient.lastName,
         }),
       });
+      if (response.status === 403) {
+        setVerifiedForId((currentId) => (currentId === id ? null : currentId));
+        setError("");
+        setOpening(false);
+        return;
+      }
       const result = await response.json();
       if (!response.ok) throw new Error(result.error ?? "This letter could not be opened.");
       window.setTimeout(() => {
-        setLetter(result as Letter);
+        setLetter({ ...result, id });
         setOpening(false);
       }, 820);
     } catch (problem) {
@@ -66,7 +125,7 @@ export default function LetterExperience() {
     }
   }
 
-  if (!recipient) {
+  if (!recipient || recipient.id !== id) {
     return (
       <main className="page-shell">
         <section className="content">
@@ -79,7 +138,45 @@ export default function LetterExperience() {
     );
   }
 
-  if (letter) {
+  if (recipient.securityEnabled && verifiedForId !== id) {
+    return (
+      <main className="page-shell">
+        <section className="content" aria-labelledby="security-title">
+          <p className="eyebrow">One small question before your letter...</p>
+          <h1 className="envelope-intro" id="security-title">
+            Your letter is waiting
+          </h1>
+          <p className="subtitle">{recipient.securityQuestion}</p>
+          <form className="name-form" onSubmit={verifyAnswer}>
+            <label className="field-label">
+              Your answer
+              <input
+                autoComplete="off"
+                className="text-field"
+                disabled={verifying || !recipient.securityQuestion}
+                onChange={(event) => setSecurityAnswer(event.target.value)}
+                required
+                type="text"
+                value={securityAnswer}
+              />
+            </label>
+            <button
+              className="gold-button"
+              disabled={verifying || !recipient.securityQuestion}
+              type="submit"
+            >
+              {verifying ? "Checking your answer…" : "Unlock My Letter"}
+            </button>
+            <p className="form-message" aria-live="polite">
+              {error}
+            </p>
+          </form>
+        </section>
+      </main>
+    );
+  }
+
+  if (letter?.id === id) {
     return (
       <main className="page-shell">
         <article className="content">

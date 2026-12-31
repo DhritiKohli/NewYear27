@@ -11,6 +11,9 @@ export interface LetterRecord {
   signature: string;
   audio_url: string | null;
   published: boolean;
+  security_enabled?: boolean;
+  security_question?: string | null;
+  security_answer_hash?: string | null;
   created_at: Date;
   updated_at: Date;
 }

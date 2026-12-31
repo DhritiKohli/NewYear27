@@ -33,7 +33,7 @@ function createStars() {
     return seed / 4294967296;
   };
 
-  return Array.from({ length: 32 }, (_, index) => {
+  return Array.from({ length: 44 }, (_, index) => {
     const restX = random() * 100;
     const restY = random() * 100;
     const horizontalDrift = (8 + random() * 22) * (random() < 0.5 ? -1 : 1);
@@ -101,7 +101,7 @@ function createStars() {
       "--end-y": `${endY}vh`,
       "--rest-x": `${restX}vw`,
       "--rest-y": `${restY}vh`,
-      "--size": `${accent ? 9 + random() * 4 : 1.5 + random() * 2}px`,
+      "--size": `${accent ? 10 + random() * 4 : 2 + random() * 2}px`,
       "--duration": `${duration}s`,
       "--delay": `-${random() * duration}s`,
       "--brightness": `${brightness}`,

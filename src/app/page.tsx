@@ -69,15 +69,11 @@ export default function Home() {
       <Starfield />
       <section className="content" aria-labelledby="home-title">
         <div className="year-mark">{year}</div>
-        <p className="eyebrow">A little note to start your 2027</p>
+        <p className="eyebrow">It's Finally 2027!!!</p>
         <h1 className="hero-title" id="home-title">
-          A New Year.
-          <br />
-          A New Letter.
-          <br />
-          <em>Just for You.</em>
+          Happy New Year, My People!
         </h1>
-        <p className="subtitle">2027 is here, and there&apos;s a little something waiting for you...</p>
+        <p className="subtitle">Here is little letter for you as we start the year hehe...</p>
         <form className="name-form" onSubmit={openLetter}>
           <div className="name-fields">
             <label className="field-label">

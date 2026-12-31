@@ -79,8 +79,8 @@ export function AudioPlayer({ src }: { src: string }) {
 
   return (
     <section className="audio-section" aria-label="Audio message">
-      <h2>There&apos;s something I&apos;d like you to hear...</h2>
-      <p>A little message, just for you.</p>
+      <h2>A New Year&apos;s Day message, just for you.</h2>
+      <p>A little greeting to start your 2027.</p>
       <audio ref={audio} preload="metadata" src={src} />
       {failed ? (
         <p className="form-message" role="status">

@@ -64,7 +64,7 @@ export default function Home() {
     <main className="page-shell">
       <section className="content" aria-labelledby="home-title">
         <div className="year-mark">{year}</div>
-        <p className="eyebrow">A little note for the year ahead</p>
+        <p className="eyebrow">A little note to start your 2027</p>
         <h1 className="hero-title" id="home-title">
           A New Year.
           <br />
@@ -72,7 +72,7 @@ export default function Home() {
           <br />
           <em>Just for You.</em>
         </h1>
-        <p className="subtitle">Before the year begins, there&apos;s something waiting for you...</p>
+        <p className="subtitle">2027 is here, and there&apos;s a little something waiting for you...</p>
         <form className="name-form" onSubmit={openLetter}>
           <div className="name-fields">
             <label className="field-label">
@@ -109,11 +109,13 @@ export default function Home() {
         </form>
       </section>
       <footer className="site-footer">
-        Made with love, for the people who made this year special.
+        Made with love, for the people who make every year special.
         <span aria-hidden="true"> · </span>
         <Link className="text-link" href="/admin">
           Admin
         </Link>
+        <span aria-hidden="true"> · </span>
+        © 2027 Dhriti Kohli. All rights reserved.
       </footer>
     </main>
   );

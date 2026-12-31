@@ -1,6 +1,12 @@
+import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { displayName, normalizeName, validName } from "@/lib/name";
-import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import {
+  getDatabase,
+  type GeneralLetterRecord,
+  type LookupRateLimitRecord,
+  type SiteSettingsRecord,
+} from "@/lib/mongodb";
 
 export const runtime = "nodejs";
 
@@ -28,38 +34,66 @@ export async function POST(request: Request) {
   }
 
   try {
-    const supabase = getSupabaseAdmin();
+    const database = await getDatabase();
     const forwarded = request.headers.get("x-forwarded-for");
     const clientIp =
       request.headers.get("x-real-ip") ??
       forwarded?.split(",")[0]?.trim() ??
       "unknown";
-    const { data: allowed, error: limitError } = await supabase.rpc(
-      "consume_lookup_rate_limit",
-      { p_client_ip: clientIp },
-    );
-    if (limitError) throw limitError;
-    if (!allowed) {
+    const minute = Math.floor(Date.now() / 60_000) * 60_000;
+    const key = createHash("sha256").update(clientIp).digest("hex");
+    const rateLimitId = `${key}:${minute}`;
+    let rateLimit;
+    try {
+      rateLimit = await database.collection<LookupRateLimitRecord>("lookup_rate_limits").findOneAndUpdate(
+        { _id: rateLimitId },
+        {
+          $inc: { request_count: 1 },
+          $setOnInsert: { expires_at: new Date(minute + 2 * 24 * 60 * 60_000) },
+        },
+        { upsert: true, returnDocument: "after", includeResultMetadata: true },
+      );
+    } catch (error) {
+      if (!(error && typeof error === "object" && "code" in error && error.code === 11000)) {
+        throw error;
+      }
+      rateLimit = await database.collection<LookupRateLimitRecord>("lookup_rate_limits").findOneAndUpdate(
+        { _id: rateLimitId },
+        { $inc: { request_count: 1 } },
+        { returnDocument: "after", includeResultMetadata: true },
+      );
+    }
+    if (!rateLimit?.value || rateLimit.value.request_count > 10) {
       return NextResponse.json(
         { error: "Please wait a moment before trying again." },
         { status: 429, headers: { "Retry-After": "60" } },
       );
     }
 
-    const { data, error } = await supabase.rpc("lookup_letter", {
-      p_first_name: normalizedFirst,
-      p_last_name: normalizedLast,
-    });
-    if (error) throw error;
-    const result = Array.isArray(data) ? data[0] : data;
-    if (!result?.id || !result?.new_year) {
+    const [letter, general, settings] = await Promise.all([
+      database.collection("letters").findOne(
+        {
+          published: true,
+          normalized_first_name: normalizedFirst,
+          normalized_last_name: normalizedLast,
+        },
+        { projection: { _id: 1 } },
+      ),
+      database
+        .collection<GeneralLetterRecord>("general_letters")
+        .findOne({ _id: "general" }, { projection: { _id: 1 } }),
+      database
+        .collection<SiteSettingsRecord>("site_settings")
+        .findOne({ _id: "site" }, { projection: { new_year: 1 } }),
+    ]);
+    if (!general || !settings || !Number.isInteger(settings.new_year)) {
       throw new Error("The general letter or site year has not been configured.");
     }
 
     return NextResponse.json({
-      id: result.id,
+      id: letter?._id.toString() ?? "general",
       firstName: displayName(firstName),
-      year: result.new_year,
+      year: settings.new_year,
     });
   } catch (error) {
     console.error("Letter lookup failed:", error);

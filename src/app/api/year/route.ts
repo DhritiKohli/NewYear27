@@ -1,17 +1,17 @@
 import { NextResponse } from "next/server";
-import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { getDatabase, type SiteSettingsRecord } from "@/lib/mongodb";
 
 export const runtime = "nodejs";
 
 export async function GET() {
   try {
-    const { data, error } = await getSupabaseAdmin()
-      .from("site_settings")
-      .select("new_year")
-      .eq("singleton", true)
-      .single();
-    if (error) throw error;
-    return NextResponse.json({ year: data.new_year });
+    const settings = await (await getDatabase())
+      .collection<SiteSettingsRecord>("site_settings")
+      .findOne({ _id: "site" }, { projection: { new_year: 1 } });
+    if (!settings || !Number.isInteger(settings.new_year)) {
+      throw new Error("The site year has not been configured.");
+    }
+    return NextResponse.json({ year: settings.new_year });
   } catch (error) {
     console.error("Site year could not be loaded:", error);
     return NextResponse.json({ error: "The site year is not configured." }, { status: 503 });

@@ -1,6 +1,13 @@
+import { ObjectId } from "mongodb";
 import { NextResponse } from "next/server";
+import { createAudioUrl } from "@/lib/audio-url";
 import { normalizeName, validName } from "@/lib/name";
-import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import {
+  getDatabase,
+  isObjectId,
+  type GeneralLetterRecord,
+  type SiteSettingsRecord,
+} from "@/lib/mongodb";
 
 export const runtime = "nodejs";
 
@@ -9,7 +16,7 @@ export async function POST(
   context: { params: Promise<{ id: string }> },
 ) {
   const { id } = await context.params;
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
+  if (id !== "general" && !isObjectId(id)) {
     return NextResponse.json({ error: "This letter is unavailable." }, { status: 404 });
   }
 
@@ -34,31 +41,29 @@ export async function POST(
   }
 
   try {
-    const supabase = getSupabaseAdmin();
-    const { data, error } = await supabase.rpc("get_letter_for_recipient", {
-      p_id: id,
-      p_first_name: normalizedFirst,
-      p_last_name: normalizedLast,
-    });
-    if (error) throw error;
-    const letter = Array.isArray(data) ? data[0] : data;
-    if (!letter?.content) {
+    const database = await getDatabase();
+    const [letter, settings] = await Promise.all([
+      id === "general"
+        ? database.collection<GeneralLetterRecord>("general_letters").findOne({ _id: "general" })
+        : database.collection("letters").findOne({
+            _id: new ObjectId(id),
+            published: true,
+            normalized_first_name: normalizedFirst,
+            normalized_last_name: normalizedLast,
+          }),
+      database
+        .collection<SiteSettingsRecord>("site_settings")
+        .findOne({ _id: "site" }, { projection: { new_year: 1 } }),
+    ]);
+    if (!letter?.content || !settings || !Number.isInteger(settings.new_year)) {
       return NextResponse.json({ error: "This letter is unavailable." }, { status: 404 });
     }
 
-    let audioUrl: string | null = null;
-    if (letter.audio_url) {
-      const { data: signedAudio, error: audioError } = await supabase.storage
-        .from("letter-audio")
-        .createSignedUrl(letter.audio_url, 60 * 60);
-      if (!audioError) audioUrl = signedAudio.signedUrl;
-    }
-
-    const year = Number(letter.new_year);
+    const year = Number(settings.new_year);
     return NextResponse.json({
       content: String(letter.content).replaceAll("{{year}}", String(year)),
       signature: letter.signature,
-      audioUrl,
+      audioUrl: typeof letter.audio_url === "string" ? createAudioUrl(letter.audio_url) : null,
       year,
     });
   } catch (error) {

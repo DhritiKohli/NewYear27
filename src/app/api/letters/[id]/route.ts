@@ -1,11 +1,13 @@
 import { ObjectId } from "mongodb";
 import { NextResponse } from "next/server";
 import { createAudioUrl } from "@/lib/audio-url";
+import { letterAccessGranted } from "@/lib/letter-access";
 import { normalizeName, validName } from "@/lib/name";
 import {
   getDatabase,
   isObjectId,
   type GeneralLetterRecord,
+  type LetterRecord,
   type SiteSettingsRecord,
 } from "@/lib/mongodb";
 
@@ -45,7 +47,7 @@ export async function POST(
     const [letter, settings] = await Promise.all([
       id === "general"
         ? database.collection<GeneralLetterRecord>("general_letters").findOne({ _id: "general" })
-        : database.collection("letters").findOne({
+        : database.collection<LetterRecord>("letters").findOne({
             _id: new ObjectId(id),
             published: true,
             normalized_first_name: normalizedFirst,
@@ -55,17 +57,30 @@ export async function POST(
         .collection<SiteSettingsRecord>("site_settings")
         .findOne({ _id: "site" }, { projection: { new_year: 1 } }),
     ]);
+    const securityEnabled =
+      letter !== null &&
+      "security_enabled" in letter &&
+      letter.security_enabled === true;
+    if (letter && !letterAccessGranted(request, id.toLowerCase(), securityEnabled)) {
+      return NextResponse.json(
+        { error: "Answer the security question before opening this letter." },
+        { status: 403, headers: { "Cache-Control": "private, no-store" } },
+      );
+    }
     if (!letter?.content || !settings || !Number.isInteger(settings.new_year)) {
       return NextResponse.json({ error: "This letter is unavailable." }, { status: 404 });
     }
 
     const year = Number(settings.new_year);
-    return NextResponse.json({
-      content: String(letter.content).replaceAll("{{year}}", String(year)),
-      signature: letter.signature,
-      audioUrl: typeof letter.audio_url === "string" ? createAudioUrl(letter.audio_url) : null,
-      year,
-    });
+    return NextResponse.json(
+      {
+        content: String(letter.content).replaceAll("{{year}}", String(year)),
+        signature: letter.signature,
+        audioUrl: typeof letter.audio_url === "string" ? createAudioUrl(letter.audio_url) : null,
+        year,
+      },
+      { headers: { "Cache-Control": "private, no-store" } },
+    );
   } catch (error) {
     console.error("Letter retrieval failed:", error);
     return NextResponse.json(

@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { Starfield } from "@/components/Starfield";
 import { displayName } from "@/lib/name";
 
 export default function Home() {
@@ -49,6 +50,9 @@ export default function Home() {
           firstName: displayName(first),
           lastName: displayName(last),
           year: result.year,
+          securityEnabled: result.securityEnabled === true,
+          securityQuestion:
+            typeof result.securityQuestion === "string" ? result.securityQuestion : null,
         }),
       );
       router.push(`/letter/${encodeURIComponent(result.id)}`);
@@ -61,18 +65,15 @@ export default function Home() {
   }
 
   return (
-    <main className="page-shell">
+    <main className="page-shell landing-page">
+      <Starfield />
       <section className="content" aria-labelledby="home-title">
         <div className="year-mark">{year}</div>
-        <p className="eyebrow">A little note to start your 2027</p>
+        <p className="eyebrow">It&apos;s Finally 2027!!!</p>
         <h1 className="hero-title" id="home-title">
-          A New Year.
-          <br />
-          A New Letter.
-          <br />
-          <em>Just for You.</em>
+          Happy New Year, My People!
         </h1>
-        <p className="subtitle">2027 is here, and there&apos;s a little something waiting for you...</p>
+        <p className="subtitle">Just a little something for you as we kick off another year hehe...</p>
         <form className="name-form" onSubmit={openLetter}>
           <div className="name-fields">
             <label className="field-label">

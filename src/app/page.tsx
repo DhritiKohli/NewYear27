@@ -73,7 +73,7 @@ export default function Home() {
         <h1 className="hero-title" id="home-title">
         Happy New Year, People!
         </h1>
-        <p className="subtitle">Just a little something for you as we kick off another year and remind you how amazing I am to you hehe...</p>
+        <p className="subtitle">Just a little something for you as we kick off another year and remind you how amazing I am hehe...</p>
         <form className="name-form" onSubmit={openLetter}>
           <div className="name-fields">
             <label className="field-label">

@@ -71,9 +71,9 @@ export default function Home() {
         <div className="year-mark">{year}</div>
         <p className="eyebrow">It&apos;s Finally 2027!!!</p>
         <h1 className="hero-title" id="home-title">
-          Happy New Year, My People!
+        Happy New Year, People!
         </h1>
-        <p className="subtitle">Just a little something for you as we kick off another year hehe...</p>
+        <p className="subtitle">Just a little something for you as we kick off another year and remind you how amazing I am to you hehe...</p>
         <form className="name-form" onSubmit={openLetter}>
           <div className="name-fields">
             <label className="field-label">
